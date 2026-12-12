@@ -11,11 +11,13 @@ import android.view.*;
 import android.view.accessibility.AccessibilityEvent;
 
 public class VolumeService extends AccessibilityService {
-    // Units are video pixels. SCALE resizes everything.
-    private static final float SCALE = 1.3f;
-    private static final float BAR_WIDTH = 8.5f, BAR_HEIGHT = 159, EDGE_GAP = 4;
+    private static final float SCALE = 1.0f; // bar size: smaller number = smaller bar
+    private static final float EDGE_GAP_DP = 5.2f; // distance from screen edge
+    private static final float MOVE_UP_DP = 15.6f; // bigger = higher
+
+    // Shape, in video pixels
+    private static final float BAR_WIDTH = 8.5f, BAR_HEIGHT = 159;
     private static final float STRETCH = 18, THIN = 2.25f;
-    private static final float MOVE_UP = 12; // bigger = higher
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private AudioManager audio;
@@ -82,8 +84,12 @@ public class VolumeService extends AccessibilityService {
                 / (float) audio.getStreamMaxVolume(stream());
     }
 
+    private float dp(float value) {
+        return value * getResources().getDisplayMetrics().density;
+    }
+
     private float px(float videoPixels) {
-        return videoPixels * SCALE * getResources().getDisplayMetrics().density;
+        return dp(videoPixels * SCALE);
     }
 
     private void step() {
@@ -103,15 +109,14 @@ public class VolumeService extends AccessibilityService {
             return;
         }
         bar = new Bar(this);
-        float d = getResources().getDisplayMetrics().density;
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(
-                (int) (40 * d),
-                (int) px(BAR_HEIGHT + 2 * STRETCH), // room to stretch
+                (int) dp(40),
+                (int) px(BAR_HEIGHT + 2 * STRETCH),
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
         p.gravity = Gravity.RIGHT | Gravity.CENTER_VERTICAL;
-        p.y = -(int) px(MOVE_UP);
+        p.y = -(int) dp(MOVE_UP_DP);
         windows.addView(bar, p);
         bar.setAlpha(0f);
         bar.animate().alpha(1f).setDuration(120);
@@ -153,7 +158,7 @@ public class VolumeService extends AccessibilityService {
 
             float amount = Math.abs(stretch);
             float w = px(BAR_WIDTH - THIN * amount);
-            float center = getWidth() - px(EDGE_GAP) - 1 - px(BAR_WIDTH) / 2;
+            float center = getWidth() - dp(EDGE_GAP_DP) - 1 - px(BAR_WIDTH) / 2;
             float left = center - w / 2, right = center + w / 2;
 
             float top = px(STRETCH);
