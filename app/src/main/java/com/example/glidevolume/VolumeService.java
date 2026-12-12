@@ -65,11 +65,11 @@ public class VolumeService extends AccessibilityService {
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                     PixelFormat.TRANSLUCENT);
-            p.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+            p.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
             p.x = (int) (14 * d);
             windows.addView(bar, p);
             bar.setAlpha(0f);
-            bar.setTranslationX(-30 * d);
+            bar.setTranslationX(30 * d);
             bar.animate().alpha(1f).translationX(0).setDuration(180);
         }
         bar.invalidate();
