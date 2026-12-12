@@ -1,0 +1,13 @@
+plugins { id "com.android.application" version "8.7.3" }
+
+android {
+    namespace "com.example.glidevolume"
+    compileSdk 35
+    defaultConfig {
+        applicationId "com.example.glidevolume"
+        minSdk 33
+        targetSdk 35
+        versionCode 1
+        versionName "1.0"
+    }
+}
