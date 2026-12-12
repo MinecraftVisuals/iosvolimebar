@@ -1,31 +1,39 @@
 package com.example.glidevolume;
 
 import android.accessibilityservice.AccessibilityService;
-import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.*;
 import android.media.AudioManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.*;
 import android.view.accessibility.AccessibilityEvent;
-import android.view.animation.DecelerateInterpolator;
 
 public class VolumeService extends AccessibilityService {
-    // Proportions measured from the video. Change SCALE to resize everything.
+    // Units are video pixels. SCALE resizes everything.
     private static final float SCALE = 1.3f;
-    private static final float BAR_WIDTH = 9, BAR_HEIGHT = 175, EDGE_GAP = 4;
+    private static final float BAR_WIDTH = 8.5f, BAR_HEIGHT = 159, EDGE_GAP = 4;
+    private static final float STRETCH = 18, THIN = 2.25f;
+    private static final float MOVE_UP = 12; // bigger = higher
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private AudioManager audio;
     private WindowManager windows;
     private Bar bar;
     private int direction;
+    private long pressedAt;
 
     private final Runnable hide = () -> {
         if (bar != null) {
-            bar.animate().alpha(0f).translationX(px(13))
-                    .setDuration(250).withEndAction(this::removeBar);
+            bar.animate().alpha(0f).setDuration(200).withEndAction(this::removeBar);
+        }
+    };
+
+    private final Runnable release = () -> {
+        if (bar != null) {
+            bar.pull = 0;
+            bar.invalidate();
         }
     };
 
@@ -49,10 +57,16 @@ public class VolumeService extends AccessibilityService {
             return false;
         handler.removeCallbacks(repeat);
         if (e.getAction() == KeyEvent.ACTION_DOWN) {
-            direction = key == KeyEvent.KEYCODE_VOLUME_UP
-                    ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
+            boolean up = key == KeyEvent.KEYCODE_VOLUME_UP;
+            direction = up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
+            if (e.getRepeatCount() == 0) pressedAt = SystemClock.uptimeMillis();
+            handler.removeCallbacks(release);
             step();
+            bar.pull = up ? -1 : 1;
             handler.postDelayed(repeat, 400);
+        } else {
+            long held = SystemClock.uptimeMillis() - pressedAt;
+            handler.postDelayed(release, Math.max(0, 150 - held));
         }
         return true;
     }
@@ -73,11 +87,12 @@ public class VolumeService extends AccessibilityService {
     }
 
     private void step() {
-        showBar(); // shows the old level first, so the change animates
+        showBar();
         try {
             audio.adjustStreamVolume(stream(), direction, 0);
         } catch (SecurityException ignored) { }
-        bar.glideTo(level());
+        bar.target = level();
+        bar.invalidate();
         scheduleHide();
     }
 
@@ -85,22 +100,21 @@ public class VolumeService extends AccessibilityService {
         if (bar != null) {
             bar.animate().cancel();
             bar.setAlpha(1f);
-            bar.setTranslationX(0);
             return;
         }
         bar = new Bar(this);
         float d = getResources().getDisplayMetrics().density;
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(
-                (int) (40 * d), // wider than the bar so it's easy to touch
-                (int) px(BAR_HEIGHT),
+                (int) (40 * d),
+                (int) px(BAR_HEIGHT + 2 * STRETCH), // room to stretch
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
         p.gravity = Gravity.RIGHT | Gravity.CENTER_VERTICAL;
+        p.y = -(int) px(MOVE_UP);
         windows.addView(bar, p);
         bar.setAlpha(0f);
-        bar.setTranslationX(px(13));
-        bar.animate().alpha(1f).translationX(0).setDuration(180);
+        bar.animate().alpha(1f).setDuration(120);
     }
 
     private void scheduleHide() {
@@ -110,7 +124,6 @@ public class VolumeService extends AccessibilityService {
 
     private void removeBar() {
         if (bar != null) {
-            bar.stopGlide();
             windows.removeView(bar);
             bar = null;
         }
@@ -119,68 +132,86 @@ public class VolumeService extends AccessibilityService {
     private class Bar extends View {
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path track = new Path();
-        private ValueAnimator glide;
-        private float shown = level();
-        private float startY, startLevel;
+        float target = level();
+        float pull; // -1 up, 0 rest, 1 down
+        private float shown = target, stretch;
+        private float startY, lastY, startLevel;
+        private long lastFrame;
 
         Bar(Context c) {
             super(c);
             fill.setColor(0xFFFDFAF8);
         }
 
-        void glideTo(float target) {
-            stopGlide();
-            glide = ValueAnimator.ofFloat(shown, target);
-            glide.setDuration(180);
-            glide.setInterpolator(new DecelerateInterpolator());
-            glide.addUpdateListener(a -> {
-                shown = (float) a.getAnimatedValue();
-                invalidate();
-            });
-            glide.start();
-        }
-
-        void stopGlide() {
-            if (glide != null) glide.cancel();
-        }
-
         @Override
         protected void onDraw(Canvas canvas) {
-            float w = px(BAR_WIDTH), h = getHeight();
-            float right = getWidth() - px(EDGE_GAP), left = right - w;
+            long now = SystemClock.uptimeMillis();
+            float dt = lastFrame == 0 ? 16 : Math.min(32, now - lastFrame);
+            lastFrame = now;
+            shown += (target - shown) * (1 - (float) Math.exp(-dt / 55));
+            stretch += (pull - stretch) * (1 - (float) Math.exp(-dt / 45));
+
+            float amount = Math.abs(stretch);
+            float w = px(BAR_WIDTH - THIN * amount);
+            float center = getWidth() - px(EDGE_GAP) - 1 - px(BAR_WIDTH) / 2;
+            float left = center - w / 2, right = center + w / 2;
+
+            float top = px(STRETCH);
+            float bottom = top + px(BAR_HEIGHT);
+            if (stretch < 0) {
+                top -= px(STRETCH) * amount;
+            } else {
+                top += px(2) * amount;
+                bottom += px(STRETCH) * amount;
+            }
 
             track.reset();
-            track.addRoundRect(left, 0, right, h, w * 0.4f, w * 0.4f, Path.Direction.CW);
+            track.addRoundRect(left, top, right, bottom, w * 0.4f, w * 0.4f,
+                    Path.Direction.CW);
+            canvas.save();
             canvas.clipPath(track);
             canvas.drawColor(0x36000000);
+            if (shown > 0.001f) {
+                canvas.drawRoundRect(left, bottom - (bottom - top) * shown,
+                        right, bottom + w, w * 0.2f, w * 0.2f, fill);
+            }
+            canvas.restore();
 
-            if (shown > 0) {
-                canvas.drawRoundRect(left, h * (1 - shown), right, h + w,
-                        w * 0.2f, w * 0.2f, fill);
+            if (Math.abs(target - shown) > 0.001f || Math.abs(pull - stretch) > 0.01f) {
+                postInvalidateOnAnimation();
+            } else {
+                lastFrame = 0;
             }
         }
 
         @Override
         public boolean onTouchEvent(MotionEvent e) {
+            float y = e.getRawY();
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     handler.removeCallbacks(hide);
+                    handler.removeCallbacks(release);
                     showBar();
-                    stopGlide();
-                    startY = e.getRawY();
+                    startY = lastY = y;
                     startLevel = shown;
                     break;
                 case MotionEvent.ACTION_MOVE:
-                    shown = Math.max(0, Math.min(1,
-                            startLevel + (startY - e.getRawY()) / getHeight()));
+                    if (Math.abs(y - lastY) > px(2)) {
+                        pull = y > lastY ? 1 : -1;
+                        lastY = y;
+                    }
+                    target = Math.max(0, Math.min(1,
+                            startLevel + (startY - y) / px(BAR_HEIGHT)));
                     try {
                         audio.setStreamVolume(stream(), Math.round(
-                                shown * audio.getStreamMaxVolume(stream())), 0);
+                                target * audio.getStreamMaxVolume(stream())), 0);
                     } catch (SecurityException ignored) { }
                     invalidate();
                     break;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
+                    pull = 0;
+                    invalidate();
                     scheduleHide();
                     break;
             }
@@ -197,4 +228,4 @@ public class VolumeService extends AccessibilityService {
         removeBar();
         super.onDestroy();
     }
-                }
+}
